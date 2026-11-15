@@ -100,7 +100,7 @@ def __get_dom_elements(item, name, attrs):
         this_list = re.findall(pattern, item, re.M | re.S | re.I)
     else:
         last_list = None
-        for key, value in attrs.iteritems():
+        for key, value in iteritems(attrs):
             value_is_regex = isinstance(value, re_type)
             value_is_str = isinstance(value, basestring)
             pattern = r'''(<{tag}[^>]*\s{key}=(?P<delim>['"])(.*?)(?P=delim)[^>]*>)'''.format(

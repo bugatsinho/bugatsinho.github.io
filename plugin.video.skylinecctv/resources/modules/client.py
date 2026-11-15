@@ -433,7 +433,7 @@ def cfcookie(netloc, ua, timeout):
 
         jschl = re.findall('name="jschl_vc" value="(.+?)"/>', result)[0]
 
-        init = re.findall('setTimeout\(function\(\){\s*.*?.*:(.*?)};', result)[-1]
+        init = re.findall('setTimeout\\(function\\(\\){\\s*.*?.*:(.*?)};', result)[-1]
 
         builder = re.findall(r"challenge-form\'\);\s*(.*)a.v", result)[0]
 

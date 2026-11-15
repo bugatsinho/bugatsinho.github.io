@@ -6,7 +6,7 @@ import requests
 from kodi_six import xbmcaddon, xbmcgui, xbmcplugin, xbmc
 from six.moves.urllib.parse import urljoin, unquote_plus, quote_plus, quote, unquote
 from six.moves import zip
-from resources.modules import control, client, dom_parser as dom
+from resources.modules import control, client
 
 ADDON = xbmcaddon.Addon()
 ADDON_DATA = ADDON.getAddonInfo('profile')
@@ -59,30 +59,47 @@ def Main_menu():
 	addDir('[B][COLOR white]Live Cams by Category[/COLOR][/B]', BASEURL.format(web_lang), 9, ICON, FANART, '')
 	addDir('[B][COLOR white]Random Live Cam[/COLOR][/B]', base_url, 3, ICON, FANART, '')
 	addDir('[B][COLOR white]Greek Live Cams[/COLOR][/B]', BASEURL.format(web_lang), 8, ICON, FANART, '')
+	hw = hw_settings()
+	if hw:
+		addDir('[B][COLOR cyan]Hardware Decoding: {0}[/COLOR][/B]'.format('[COLOR lime]ON[/COLOR]' if any(on for _, on in hw) else '[COLOR red]OFF[/COLOR]'),
+			   '', 10, ICON, FANART, 'Cams switch it off automatically while playing. Black screen elsewhere? Turn it OFF here.')
 	addDir('[B][COLOR cyan]Settings[/COLOR][/B]', '', 7, ICON, FANART, '')
 	addDir('[B][COLOR gold]Version: [COLOR lime]%s[/COLOR][/B]' % vers, '', 'BUG', ICON, FANART, '')
 	xbmcplugin.setContent(int(sys.argv[1]), 'movies')
 
 
+def _home_url():
+	return '{0}/{1}.html'.format(base_url, web_lang)
+
+
+def _parse_cams(html):
+	# Site markup (2026 redesign): <div class="cam"><span class="thumb"><img src alt>...</span>
+	# <div class="cam-body"><a class="cam-title" href>Name</a><div class="meta">...</div></div></div>
+	cams = []
+	for block in html.split('<div class="cam">')[1:]:
+		m = re.search(r'class="cam-title" href="([^"]+)">(.*?)</a>', block, re.DOTALL)
+		if not m:
+			continue
+		link = client.replaceHTMLCodes(m.group(1))
+		link = base_url + link if link.startswith('/') else link
+		name = six.ensure_str(client.replaceHTMLCodes(clear_Title(m.group(2))))
+		img = re.search(r'<img src="([^"]+)"', block)
+		poster = 'https:' + img.group(1) if img and img.group(1).startswith('//') else (img.group(1) if img else ICON)
+		meta = re.search(r'<div class="meta[^"]*">(.*?)</div>', block, re.DOTALL)
+		desc = ' - '.join(re.findall(r'>([^<]+)<', '>' + meta.group(1) + '<')) if meta else ''
+		desc = six.ensure_str(client.replaceHTMLCodes(desc))
+		cams.append((link, name, poster, desc))
+	return cams
+
+
 def get_cat_cams():
-	try:
-		html = six.ensure_str(getContent(base_url))
-		data = client.parseDOM(html, 'li', attrs={'class': 'dropdown mega-dropdown'})[0]
-		cats = client.parseDOM(data, 'div', attrs={'class': 'container-fluid'})[0]
-		cats = dom.parse_dom(cats, 'a', req='href')
-		for cat in cats:
-			name = client.parseDOM(cat.content, 'p', attrs={'class': 'tcam'})[0]
-			if six.PY2:
-				name = name.encode('utf-8')
-			name = '[B][COLOR white]{}[/COLOR][/B]'.format(name)
-			icon = client.parseDOM(cat.content, 'img', ret='data-src')[0]
-			icon = 'https:{}'.format(icon) if icon.startswith('//') else icon
-			icon = icon + '|Referer={}'.format(base_url)
-			url = cat.attrs['href'][3:]
-			url = '{2}/{0}/{1}'.format(web_lang, url, base_url)
-			addDir(name, url, 5, icon, FANART, '')
-	except BaseException:
-		pass
+	html = six.ensure_str(getContent(_home_url()))
+	cats = re.findall(r'<a class="cam cam-link" href="([^"]*live-cams-category[^"]+)">.*?<img src="([^"]+)".*?'
+					   r'class="cam-title">([^<]+)<', html, re.DOTALL)
+	for link, icon, name in cats:
+		name = six.ensure_str(client.replaceHTMLCodes(name))
+		name = '[B][COLOR white]{}[/COLOR][/B]'.format(name)
+		addDir(name, base_url + link, 5, icon, FANART, '')
 	xbmcplugin.setContent(int(sys.argv[1]), 'movies')
 
 	# addDir('[B][COLOR white]Beaches[/COLOR][/B]',
@@ -97,48 +114,32 @@ def get_cat_cams():
 
 
 def get_greek_cams():
-	link = 'http://www.livecameras.gr/'
-	headers = {"User-Agent": client.agent()}
-	r = six.ensure_text(client.request(link, headers))
-	cams = client.parseDOM(r, 'div', attrs={'class': 'fp-playlist'})[0]
-	cams = zip(client.parseDOM(cams, 'a', ret='href'),
-			   client.parseDOM(cams, 'a', ret='data-title'),
-			   client.parseDOM(cams, 'img', ret='src'))
-	for stream, name, poster in cams:
-		name = re.sub(r'".+?false', '', name)
-		name = client.replaceHTMLCodes(name)
-		stream = 'http:' + stream if stream.startswith('//') else stream
-		stream += '|Referer={}'.format(link)
-		poster = link + poster if poster.startswith('/') else poster
-		addDir('[B][COLOR white]%s[/COLOR][/B]' % name, stream, 100, poster, '', 'name')
+	link = 'https://www.livecameras.gr/'
+	r = six.ensure_str(client.request(link, headers={"User-Agent": client.agent()}))
+	# JS playlist: const cameras = [ ["title", "/thumbs/x.jpg", "//livecameras.gr:30443/live/x/playlist.m3u8"], ... ]
+	cams = re.findall(r'\[\s*"([^"]+)",\s*"([^"]+)",\s*"([^"]+\.m3u8)"\s*\]', r)
+	# Offline cams answer 404; the site's own status feed lists the online keys ({"kopa1": true, ...})
+	try:
+		import json
+		online = json.loads(client.request('https://livecameras.gr/stream_status.php', headers={"User-Agent": client.agent()}))
+		cams = [c for c in cams if online.get(c[2].split('/live/')[-1].split('/')[0]) is True] or cams
+	except Exception:
+		pass
+	for name, poster, stream in cams:
+		name = six.ensure_str(client.replaceHTMLCodes(name))
+		stream = 'https:' + stream if stream.startswith('//') else stream  # plain http answers 400
+		poster = link.rstrip('/') + poster if poster.startswith('/') else poster
+		addDir('[B][COLOR white]%s[/COLOR][/B]' % name, stream, 100, poster, '', name)
 
 
 def get_the_random(url):  # 3
-	#r = six.ensure_str(client.request(url, headers=headers))
-	r = getContent(url)
-	frame = client.parseDOM(r, 'div', attrs={'class': 'row home'})[0]
-	frame = client.parseDOM(frame, 'div', attrs={'class': 'row'})[0]
-	cams = [i for i in client.parseDOM(frame, 'a', ret=True) if 'tcam' in i]
-	for cam in cams:
-		head = client.parseDOM(cam, 'p', attrs={'class': 'tcam'})[0]
-		head = clear_Title(head)
-		desc = client.parseDOM(cam, 'p', attrs={'class': 'subt'})[0]
-		frame = client.parseDOM(cam, 'a', ret='href')[0]
-		frame = base_url + frame if frame.startswith('/') else frame
-		# xbmc.log('FRAME:%s' % frame)
-		if six.PY2:
-			head = head.encode('utf-8')
-			desc = desc.encode('utf-8')
-		head = '[B][COLOR white]{0}[/COLOR][/B]'.format(head)
-		addDir(head, frame, 100, ICON, '', description=desc)
-		xbmcplugin.setContent(int(sys.argv[1]), 'movies')
+	get_content(_home_url())
 
 
 def get_country(url):  # 4
 	r = six.ensure_str(getContent(url))
-	r = client.parseDOM(r, 'div', attrs={'class': 'dropdown mega-dropdown live'})[0]
-	r = zip(client.parseDOM(r, 'a'),
-			client.parseDOM(r, 'a', ret='href'))
+	r = r.split('class="continents"', 1)[-1].split('</section>', 1)[0]
+	r = [(n, l) for l, n in re.findall(r'<a href="([^"]+)">([^<]+)</a>', r)]
 	for name, link in r:
 		name = re.sub('<.+?>', '', name).replace('&nbsp;', ' ')
 		name = client.replaceHTMLCodes(name)
@@ -175,39 +176,10 @@ def get_new(url):
 	xbmcplugin.setContent(int(sys.argv[1]), 'movies')
 
 
-def get_content(url):  # 5 <div id="content"><div class="container">
+def get_content(url):  # 5
 	r = six.ensure_str(getContent(url))
-	data = client.parseDOM(r, 'div', attrs={'class': 'container'})[0]
-	data = dom.parse_dom(data, 'a', req='href')
-	data = [i for i in data if 'subt' in i.content]
-	# xbmc.log('DATA22: {}'.format(str(r)))
-	for item in data:
-		link = item.attrs['href']
-		if link == '#':
-			continue
-		link = client.replaceHTMLCodes(link)
-
-		name = client.parseDOM(item.content, 'img', ret='alt')[0]
-		name = client.replaceHTMLCodes(name)
-
-		desc = client.parseDOM(item.content, 'p', attrs={'class': 'subt'})[0]
-		desc = clear_Title(desc)
-
-		try:
-			poster = client.parseDOM(item.content, 'img', ret='data-src')[0]
-		except IndexError:
-			poster = client.parseDOM(item.content, 'img', ret='src')[0]
-		poster = client.replaceHTMLCodes(poster)
-		poster = 'https:' + poster if poster.startswith('//') else poster
-
-		if six.PY2:
-			link = link.encode('utf-8')
-			name = name.encode('utf-8')
-			desc = desc.decode('ascii', errors='ignore')
-			poster = poster.encode('utf-8')
-		link = '{}/{}'.format(base_url, link) if not link.startswith('http') else link
+	for link, name, poster, desc in _parse_cams(r):
 		addDir('[B][COLOR white]%s[/COLOR][/B]' % name, link, 100, poster, '', desc)
-
 	xbmcplugin.setContent(int(sys.argv[1]), 'movies')
 
 
@@ -222,6 +194,49 @@ def clear_Title(txt):
 
 def Open_settings():
 	control.openSettings()
+
+
+# Kodi's hardware-decode switches per platform. Android is checked before Linux (it matches both).
+HW_SETTINGS = [('System.Platform.Darwin', ['videoplayer.usevtb']),
+			   ('System.Platform.Android', ['videoplayer.usemediacodecsurface', 'videoplayer.usemediacodec']),
+			   ('System.Platform.Windows', ['videoplayer.usedxva2']),
+			   ('System.Platform.Linux', ['videoplayer.useprimedecoder', 'videoplayer.usevaapi'])]
+
+
+def _jsonrpc(method, **params):
+	import json
+	r = control.jsonrpc(json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params}))
+	return json.loads(r).get('result')
+
+
+def hw_settings():
+	# [(setting id, enabled)] for this platform's switches. guisettings carries other platforms'
+	# switches too (e.g. usemediacodec on macOS), so pick by platform, not by existence.
+	for cond, ids in HW_SETTINGS:
+		if xbmc.getCondVisibility(cond):
+			found = []
+			for sid in ids:
+				res = _jsonrpc('Settings.GetSettingValue', setting=sid)
+				if res and 'value' in res:
+					found.append((sid, res['value']))
+			return found
+	return []
+
+
+def set_hw(sids, value):
+	for sid in sids:
+		_jsonrpc('Settings.SetSettingValue', setting=sid, value=value)
+
+
+def toggle_hw():  # 10
+	hw = hw_settings()
+	if not hw:
+		control.infoDialog('Hardware decoding setting not found on this device', NAME)
+		return
+	on = any(v for _, v in hw)
+	set_hw([sid for sid, _ in hw], not on)
+	control.infoDialog('Hardware decoding: {0}'.format('OFF' if on else 'ON'), NAME)
+	xbmc.executebuiltin('Container.Refresh')
 
 
 def getRandom():
@@ -268,22 +283,27 @@ def resolve(name, url, iconimage, description):
 	# xbmc.log('URLLLL: {}'.format(url))
 	if 'm3u8' in url:
 		link = url
-		link += '|User-Agent={}&Referer={}'.format('iPad', quote_plus(headers['Referer']))
-		liz = xbmcgui.ListItem(name, iconImage=ICON, thumbnailImage=iconimage)
+		# Referer = the stream's own origin (livecameras.gr 403s a skylinewebcams Referer)
+		origin = re.match(r'(https?://[^/]+/)', url)
+		link += '|User-Agent={}&Referer={}'.format('iPad', quote_plus(origin.group(1) if origin else url))
+		title = Plot = name
+		liz = xbmcgui.ListItem(name)
+		liz.setArt({'icon': iconimage, 'thumb': iconimage})
 	else:
 		url = base_url + url if url.startswith('/') else url
-		# xbmc.log('URLLLL2: {}'.format(url))
-		# cj = client.request(base_url, headers=headers, output='cookie')
-		# xbmc.log('COOKIES: {}'.format(str(cj)))
-		# headers['Cookie'] = cj
 		info = getContent(url)
 		info = six.ensure_str(info, encoding='utf-8')
+
+		def _rx(pattern):
+			m = re.search(pattern, info, re.DOTALL)
+			return m.group(1) if m else ''
+
 		head = client.parseDOM(info, 'title')[0]
-		onviewers = client.parseDOM(info, "span", attrs={"id": "v_now"})[0]
-		local_time = client.parseDOM(info, "span", attrs={"id": "servertime"})[0]
+		onviewers = _rx(r'id="v_now">([^<]+)<')
+		local_time = _rx(r'id="servertime"[^>]*datetime="([^"]+)"')
 		title = client.parseDOM(info, 'h1')[0]
 		title = '{0} - Local Time: [COLOR gold]{1}[/COLOR]'.format(title, local_time)
-		descr = client.parseDOM(info, "div", attrs={"class": "descr"})[0]
+		descr = _rx(r'<meta name="description" content="([^"]*)"')
 		Plot = ('Title: {0}\n'
 				'Online Viewers: [COLOR lime]{1}[/COLOR]\n'
 				'Local Time: [COLOR gold]{2}[/COLOR]\n'
@@ -291,10 +311,10 @@ def resolve(name, url, iconimage, description):
 
 		poster = client.parseDOM(info, 'meta', ret='content', attrs={'property': 'og:image'})[0]
 		if 'videoId:' in info:
-			youtube_id = re.findall('''videoId\s*:\s*['"]([a-zA-Z0-9_-]+)['"]''', info, re.DOTALL )[0]
+			youtube_id = re.findall('''videoId\\s*:\\s*['"]([a-zA-Z0-9_-]+)['"]''', info, re.DOTALL )[0]
 			link = 'plugin://plugin.video.youtube/play/?video_id={}'.format(youtube_id)
 		else:
-			link = re.findall(r'''source:['"](.+?)['"]\,''', info, re.DOTALL)[0]
+			link = re.findall(r'''source:\s*['"](.+?)['"]\s*,''', info, re.DOTALL)[0]
 			link = "https://hd-auth.skylinewebcams.com/" + link.replace('livee', 'live') if link.startswith(
 				'live') else link
 			# xbmc.log('LINK: {}'.format(link))
@@ -306,13 +326,41 @@ def resolve(name, url, iconimage, description):
 		liz.setArt({'icon': iconimage, 'thumb': iconimage, 'poster': poster, 'fanart': fanart})
 
 	try:
-		liz.setInfo(type="Video", infoLabels={"Title": title, "Plot": Plot})
+		set_info(liz, title, Plot)
 		liz.setProperty("IsPlayable", "true")
 		liz.setPath(link)
-		# control.player.play(link, liz)
+		# The cams send full-range (yuvj420p) H.264, which hardware decoders can render black
+		# (confirmed on macOS VideoToolbox); software decoding shows it fine. Switch hardware
+		# decoding off for this playback only, then put back what was on.
+		hw_was_on = [sid for sid, on in hw_settings() if on] if '.m3u8' in link else []
+		set_hw(hw_was_on, False)
 		xbmcplugin.setResolvedUrl(int(sys.argv[1]), True, liz)
+		if hw_was_on:
+			restore_hw_after_playback(hw_was_on)
 	except:
 		control.infoDialog("[COLOR red]Dead Link[/COLOR]!\n[COLOR white]Please Try Another[/COLOR]", NAME, '')
+
+
+def restore_hw_after_playback(sids):
+	# ponytail: this plugin call stays alive until playback ends; if Kodi is killed meanwhile,
+	# hardware decoding stays off until toggled back from the addon menu.
+	player, monitor = xbmc.Player(), xbmc.Monitor()
+	for _ in range(60):  # up to 30 s for playback to start
+		if player.isPlaying() or monitor.waitForAbort(0.5):
+			break
+	while player.isPlaying() and not monitor.waitForAbort(1):
+		pass
+	set_hw(sids, True)
+
+
+def set_info(liz, title, plot):
+	# Kodi 20+ InfoTagVideo setters; Kodi 18/19 lack setTitle -> setInfo() (deprecated from 20)
+	try:
+		tag = liz.getVideoInfoTag()
+		tag.setTitle(title)
+		tag.setPlot(plot)
+	except AttributeError:
+		liz.setInfo(type="Video", infoLabels={"Title": title, "Plot": plot})
 
 
 def addDir(name, url, mode, iconimage, fanart, description):
@@ -321,12 +369,12 @@ def addDir(name, url, mode, iconimage, fanart, description):
 	ok = True
 	liz = xbmcgui.ListItem(name)
 	liz.setArt({'icon': iconimage, 'thumb': iconimage, 'poster': iconimage, 'fanart': fanart})
-	liz.setInfo(type="Video", infoLabels={"Title": name, "Plot": description})
+	set_info(liz, name, description)
 	liz.setProperty('fanart_image', fanart)
 	if mode == 100 or mode == 'BUG' or mode == 7:
 		liz.setProperty("IsPlayable", "true")
 		ok = xbmcplugin.addDirectoryItem(handle=int(sys.argv[1]), url=u, listitem=liz, isFolder=False)
-	elif mode == 7:
+	elif mode == 10:
 		ok = xbmcplugin.addDirectoryItem(handle=int(sys.argv[1]), url=u, listitem=liz, isFolder=False)
 	else:
 		ok = xbmcplugin.addDirectoryItem(handle=int(sys.argv[1]), url=u, listitem=liz, isFolder=True)
@@ -410,6 +458,8 @@ elif mode == 8:
 	get_greek_cams()
 elif mode == 9:
 	get_cat_cams()
+elif mode == 10:
+	toggle_hw()
 elif mode == 100:
 	resolve(name, url, iconimage, description)
 xbmcplugin.endOfDirectory(int(sys.argv[1]))
