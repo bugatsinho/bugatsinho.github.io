@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.skylinecctv" name="Skyline WebCams" version="0.2.6" provider-name="Bugatsinho">
+<addon id="plugin.video.skylinecctv" name="Skyline WebCams" version="0.2.7" provider-name="Bugatsinho">
   <requires>
     <import addon="xbmc.addon" version="16.1.000"/>
     <import addon="script.module.kodi-six" version="0.0.2"/>
@@ -18,12 +18,9 @@
     <twitter>https://twitter.com/Bugatsinho</twitter>
     <website>https://bugatsinho.github.io</website>
     <news>
-      [B]v0.2.6[/B] 15/11/2026
-      - Fixed: blank menus after the skylinewebcams.com redesign (Top, New, Country, Category, Random)
-      - Fixed: Greek Live Cams (livecameras.gr new page layout); offline cams are now hidden
-      - Fixed: black screen on cams (full-range video vs hardware decoding); hardware decoding is switched off only while a cam plays, then restored
-      - New: Hardware Decoding ON/OFF shortcut in the main menu
-      - Compatible with Kodi 18 - 22
+      [B]v0.2.7[/B] 08/12/2026
+      - Fixed: add-on crashed on start when the language setting was Greek (Ελληνικά)
+      - Unknown language values now fall back to English
     </news>
     <assets>
       <icon>icon.png</icon>

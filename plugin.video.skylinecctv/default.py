@@ -36,6 +36,7 @@ headers = {'User-Agent': 'iPad',
 def get_lang():
 	lang = ADDON.getSetting('lang').encode('utf-8') if six.PY2 else ADDON.getSetting('lang')
 	lang_dict = {'English': 'en',
+				 'Ελληνικά': 'el',
 				 'Greek': 'el',
 				 'Español': 'es',
 				 'Français': 'fr',
@@ -45,7 +46,7 @@ def get_lang():
 				 'Hrvatski': 'hr',
 				 'Slovenski': 'sl'}
 
-	return lang_dict[lang]
+	return lang_dict.get(lang, 'en')
 
 
 web_lang = get_lang()
