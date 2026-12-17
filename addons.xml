@@ -42,7 +42,7 @@
 		</extension>
 	</addon>
 
-	<addon id="plugin.video.cartoonsgr" name="CartoonsGR" version="1.0.60" provider-name="Bugatsinho">
+	<addon id="plugin.video.cartoonsgr" name="CartoonsGR" version="1.0.61" provider-name="Bugatsinho">
 	  <requires>
 		<import addon="xbmc.addon" version="16.1.000"/>
 		<import addon="script.module.six" />
@@ -72,9 +72,9 @@
 		<repo>https://bugatsinho.github.io/repo/</repo>
 		<email>bugatsinho@protonmail.com</email>
 		<news>
-		  [B]v1.0.60[/B] 25/10/2026
-		  - Fix gamatotv links not playing: resolver handles gtv4/gtv5+ mirror domains and any future mirror via URL path pattern
-		  - Show SUBS / MET tag on links when the site marks subtitled vs dubbed sources
+		  [B]v1.0.61[/B] 17/12/2026
+		  - Fixed: crash (IndexError) on gamato links that were removed at the source; a 'Try other link' message is shown instead
+		  - Dead links are logged with their HTTP status (and Cloudflare challenge, if any)
 		</news>
 		<assets>
 			<icon>icon.png</icon>

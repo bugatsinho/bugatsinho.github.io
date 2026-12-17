@@ -960,14 +960,25 @@ def resolve(name, url, iconimage, description, return_url=False):
           or re.search(r'/\d+-\d+/?$', urlparse(host).path)):
             # gamato mirror player pages (gmtv*/gtv*/gmteam + any future mirror
             # sharing the /N-NNNNN/ path scheme): extract the mp4 <source>, else iframe.
-            html = requests.get(host).text
+            r = requests.get(host)
+            html = r.text
             try:
                 host = client.parseDOM(html, 'source', ret='src', attrs={'type': 'video/mp4'})[0]
             except IndexError:
                 try:
                     host = client.parseDOM(html, 'source', ret='src')[0]
                 except IndexError:
-                    host = client.parseDOM(html, 'iframe', ret='src')[0]
+                    try:
+                        host = client.parseDOM(html, 'iframe', ret='src')[0]
+                    except IndexError:
+                        # link removed at the source: page is empty or redirects to google.com
+                        status = r.history[0].status_code if r.history else r.status_code
+                        challenge = r.headers.get('cf-mitigated') == 'challenge' or 'Just a moment' in html
+                        xbmc.log('CARTOONSGR: dead gamato link {} status={}{}'.format(
+                            url, status, ' challenge' if challenge else ''))
+                        control.infoDialog(Lang(32012), NAME)
+                        xbmcplugin.setResolvedUrl(int(sys.argv[1]), False, liz)
+                        return
 
 
     else:
